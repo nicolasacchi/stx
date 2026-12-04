@@ -37,11 +37,11 @@ func (c *Client) UpdateDomain(ctx context.Context, container, domain string, bod
 // Same body schema as CreateDomain. Returns validation result without
 // persisting anything.
 func (c *Client) ValidateDomain(ctx context.Context, container string, body any) ([]byte, error) {
-	return c.Post(ctx, "/api/v2/containers/"+url.PathEscape(container)+"/domains/validate", body)
+	return c.PostRead(ctx, "/api/v2/containers/"+url.PathEscape(container)+"/domains/validate", body)
 }
 
 // RevalidateDomain — POST /api/v2/containers/{c}/domains/{d}/revalidate.
 // No body. Re-checks DNS / cert / readiness for an existing domain.
 func (c *Client) RevalidateDomain(ctx context.Context, container, domain string) ([]byte, error) {
-	return c.Post(ctx, "/api/v2/containers/"+url.PathEscape(container)+"/domains/"+url.PathEscape(domain)+"/revalidate", nil)
+	return c.PostRead(ctx, "/api/v2/containers/"+url.PathEscape(container)+"/domains/"+url.PathEscape(domain)+"/revalidate", nil)
 }

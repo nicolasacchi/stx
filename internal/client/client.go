@@ -23,6 +23,8 @@ import (
 const (
 	DefaultTimeout = 30 * time.Second
 	MaxRetries     = 3
+	// MaxRetryAfter caps how long a server-supplied Retry-After may stall us.
+	MaxRetryAfter = 60 * time.Second
 )
 
 type Client struct {
@@ -31,6 +33,23 @@ type Client struct {
 	workspace string
 	baseURL   string
 	verbose   bool
+	dryRun    bool
+}
+
+// SetDryRun makes every state-changing request fail with *DryRunError instead
+// of being sent. Reads (GET and read-only POSTs) are unaffected.
+func (c *Client) SetDryRun(v bool) { c.dryRun = v }
+
+// DryRunError is returned instead of sending a write when dry-run is on.
+// The command layer reports it as the intended mutation and exits 0.
+type DryRunError struct {
+	Method string
+	Path   string
+	Body   json.RawMessage
+}
+
+func (e *DryRunError) Error() string {
+	return fmt.Sprintf("--dry-run: would %s %s, no changes made", e.Method, e.Path)
 }
 
 // New constructs a Client for the given region.
@@ -45,13 +64,17 @@ func New(apiKey, region, workspace string, verbose bool, timeout time.Duration) 
 		timeout = DefaultTimeout
 	}
 	return &Client{
-		http:      &http.Client{Timeout: timeout},
+		http:      &http.Client{Timeout: timeout, Transport: Transport},
 		apiKey:    apiKey,
 		workspace: workspace,
 		baseURL:   base,
 		verbose:   verbose,
 	}
 }
+
+// Transport, when non-nil, replaces the default HTTP transport of every new
+// Client. It exists so tests can run whole commands against a fake transport.
+var Transport http.RoundTripper
 
 func (c *Client) BaseURL() string { return c.baseURL }
 
@@ -80,6 +103,37 @@ func (c *Client) Delete(ctx context.Context, path string, body any) ([]byte, err
 // Do is the workhorse. method/path required, query and body optional.
 // Honors Retry-After on 429; otherwise exponential backoff 1s/2s/4s + jitter on 5xx/429.
 func (c *Client) Do(ctx context.Context, method, path string, query url.Values, body any) ([]byte, error) {
+	return c.do(ctx, method, path, query, body, false)
+}
+
+// PostRead performs a POST that does not change state (validate / generate
+// endpoints). It is treated as a read: it runs under --dry-run and may be
+// retried like a GET.
+func (c *Client) PostRead(ctx context.Context, path string, body any) ([]byte, error) {
+	return c.do(ctx, http.MethodPost, path, nil, body, true)
+}
+
+// isWrite reports whether the request changes state. Explicit, never a blanket
+// "non-GET" rule: read-only POSTs are flagged by the caller.
+func isWrite(method string, readOnly bool) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return false
+	}
+	return !readOnly
+}
+
+// canRetry applies the fleet retry rule for 5xx and network failures:
+// idempotent methods and read-only POSTs only.
+func canRetry(method string, readOnly bool) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPut, http.MethodDelete, http.MethodOptions:
+		return true
+	}
+	return readOnly
+}
+
+func (c *Client) do(ctx context.Context, method, path string, query url.Values, body any, readOnly bool) ([]byte, error) {
 	full := c.baseURL + path
 	if len(query) > 0 {
 		full += "?" + query.Encode()
@@ -92,6 +146,10 @@ func (c *Client) Do(ctx context.Context, method, path string, query url.Values, 
 		if err != nil {
 			return nil, fmt.Errorf("marshal body: %w", err)
 		}
+	}
+
+	if c.dryRun && isWrite(method, readOnly) {
+		return nil, &DryRunError{Method: method, Path: path, Body: bodyBytes}
 	}
 
 	var lastErr error
@@ -130,8 +188,12 @@ func (c *Client) Do(ctx context.Context, method, path string, query url.Values, 
 			lastErr = err
 			// clicore's canonical policy: never retry a permanent error or a
 			// non-idempotent verb (POST/PATCH) on a network failure — the write
-			// may already have committed. Fixes SEC-1 + the permanent-error case.
-			if !httpclient.ShouldRetryNetwork(method, err) {
+			// may already have committed. A read-only POST is retried as a GET.
+			netMethod := method
+			if readOnly {
+				netMethod = http.MethodGet
+			}
+			if !httpclient.ShouldRetryNetwork(netMethod, err) {
 				return nil, err
 			}
 			continue
@@ -154,7 +216,7 @@ func (c *Client) Do(ctx context.Context, method, path string, query url.Values, 
 			URL:        full,
 			Body:       string(respBody),
 		}
-		if shouldRetryStatus(resp.StatusCode) && attempt < MaxRetries {
+		if shouldRetryStatus(resp.StatusCode, method, readOnly) && attempt < MaxRetries {
 			lastErr = retryableErr{apiErr: apiErr, retryAfter: parseRetryAfter(resp.Header.Get("Retry-After"))}
 			continue
 		}
@@ -180,8 +242,14 @@ func backoffDelay(lastErr error, attempt int) time.Duration {
 	return base + jitter
 }
 
-func shouldRetryStatus(code int) bool {
-	return code == 429 || (code >= 500 && code < 600)
+// shouldRetryStatus: 429 is safe for any method (rejected before acting);
+// 5xx only for idempotent methods and read-only POSTs, since a gateway 502/504
+// can follow a committed write.
+func shouldRetryStatus(code int, method string, readOnly bool) bool {
+	if code == 429 {
+		return true
+	}
+	return code >= 500 && code < 600 && canRetry(method, readOnly)
 }
 
 func parseRetryAfter(s string) time.Duration {
@@ -189,7 +257,11 @@ func parseRetryAfter(s string) time.Duration {
 		return 0
 	}
 	if secs, err := strconv.Atoi(s); err == nil && secs > 0 {
-		return time.Duration(secs) * time.Second
+		d := time.Duration(secs) * time.Second
+		if d > MaxRetryAfter {
+			d = MaxRetryAfter
+		}
+		return d
 	}
 	return 0
 }

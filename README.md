@@ -87,7 +87,8 @@ region    = "eu"
 | `--jq <expr>` | none | gjson filter (NOT real jq) |
 | `--limit <n>` | API default | Cap result count |
 | `--timeout <dur>` | `30s` | HTTP timeout (e.g. `60s`, `2m`) |
-| `--yes` | off | Skip confirmation prompt for destructive commands |
+| `--yes` / `--confirm` | off | Confirm state-changing commands (without it they refuse with exit 6) |
+| `--dry-run` | off | Print the intended mutation (method, path, body) as JSON and exit 0; no state-changing request is sent. Reads still run. Works without `--yes` |
 | `--verbose / -v` | off | Log HTTP requests to stderr |
 
 ## Output
@@ -246,8 +247,16 @@ The response wraps in `{body: [...]}` (array directly under `body`, NOT `body.it
 | 3 | validation (400) |
 | 4 | not found (404) |
 | 5 | rate limited (429) |
+| 6 | `write_locked` — a state-changing command was run without `--yes` / `--confirm` |
+| 7 | `async_timeout` — reserved by the fleet table; stx has no polling command yet |
 
-Fleet-canonical table (`clicore/cierrors.ExitCodeFor`).
+Fleet-canonical table (`clicore/cierrors.ExitCodeFor`). Errors are also printed as a JSON envelope on stdout
+(`{"error": ..., "kind": ..., "hint": ..., "status": ...}`) and as a plain `error:` line on stderr.
+A `--dry-run` preview exits 0.
+
+Retries: 429 is retried for any method (Retry-After honoured, capped at 60s); network errors and 5xx
+are retried only for idempotent methods (GET/PUT/DELETE) and the read-only POSTs
+(`domains validate|revalidate`, `custom-loader`), never for other POST/PATCH writes.
 
 ## Roadmap
 

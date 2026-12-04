@@ -3,10 +3,13 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"time"
 
+	"github.com/nicolasacchi/clicore/cierrors"
 	"github.com/spf13/cobra"
 
 	"github.com/nicolasacchi/stx/internal/client"
@@ -25,6 +28,7 @@ var (
 	limitFlag     int
 	timeoutFlag   string
 	yesFlag       bool
+	dryRunFlag    bool
 )
 
 var rootCmd = &cobra.Command{
@@ -55,7 +59,9 @@ func init() {
 	rootCmd.PersistentFlags().BoolVarP(&verboseFlag, "verbose", "v", false, "Log HTTP requests to stderr")
 	rootCmd.PersistentFlags().IntVar(&limitFlag, "limit", 0, "Cap result count (0 = API default)")
 	rootCmd.PersistentFlags().StringVar(&timeoutFlag, "timeout", "30s", "HTTP timeout (e.g. 60s, 2m)")
-	rootCmd.PersistentFlags().BoolVar(&yesFlag, "yes", false, "Skip confirmation prompt for destructive commands")
+	rootCmd.PersistentFlags().BoolVar(&yesFlag, "yes", false, "Confirm destructive commands (alias: --confirm)")
+	rootCmd.PersistentFlags().BoolVar(&yesFlag, "confirm", false, "Alias for --yes")
+	rootCmd.PersistentFlags().BoolVar(&dryRunFlag, "dry-run", false, "Print the intended mutation and exit 0 without sending any state-changing request")
 
 	rootCmd.AddCommand(
 		containersCmd, configCmd, analyticsCmd, monitoringCmd, domainsCmd, powerUpsCmd,
@@ -64,14 +70,67 @@ func init() {
 	)
 }
 
-// confirmDestructive prints a confirmation prompt and returns nil iff --yes was set.
-// Used by delete/transfer/update commands.
+// confirmObserver is a test hook called on every confirmDestructive.
+var confirmObserver func(method, path string)
+
+// confirmDestructive gates a state-changing command. It returns nil when --yes
+// (or --confirm) was set, or under --dry-run (the client then refuses to send
+// the write and the preview is printed instead). Otherwise it returns a
+// write_locked error: exit 6 with the fleet JSON error envelope.
 func confirmDestructive(method, path string) error {
-	if yesFlag {
+	if confirmObserver != nil {
+		confirmObserver(method, path)
+	}
+	if yesFlag || dryRunFlag {
 		return nil
 	}
-	fmt.Fprintf(os.Stderr, "about to %s %s\nre-run with --yes to confirm\n", method, path)
-	return fmt.Errorf("confirmation required")
+	return &cierrors.APIError{
+		Kind:   "write_locked",
+		Detail: fmt.Sprintf("%s %s requires confirmation", method, path),
+		Hint:   "re-run with --yes (or --confirm) to proceed, or --dry-run to preview",
+	}
+}
+
+// ReportError renders err for the process boundary and returns the exit code.
+// A --dry-run preview is success (exit 0, preview JSON on stdout); every other
+// error is the fleet JSON envelope on stdout plus a plain line on stderr.
+func ReportError(err error, stdout, stderr io.Writer) int {
+	var dry *client.DryRunError
+	if errors.As(err, &dry) {
+		preview := map[string]any{"dry_run": true, "method": dry.Method, "path": dry.Path}
+		if len(dry.Body) > 0 {
+			preview["body"] = dry.Body
+		}
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(preview)
+		return 0
+	}
+	env := map[string]any{"error": err.Error()}
+	code := 1
+	var ce *cierrors.APIError
+	var ae *client.APIError
+	switch {
+	case errors.As(err, &ce):
+		env["error"] = ce.Detail
+		env["kind"] = ce.Kind
+		if ce.Hint != "" {
+			env["hint"] = ce.Hint
+		}
+		if ce.Status != 0 {
+			env["status"] = ce.Status
+		}
+		code = ce.ExitCode()
+	case errors.As(err, &ae):
+		env["status"] = ae.StatusCode
+		env["kind"] = cierrors.KindForStatus(ae.StatusCode)
+		code = ae.ExitCode()
+	}
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(env)
+	fmt.Fprintln(stderr, "error:", err)
+	return code
 }
 
 // readBodyFile reads a JSON file from disk and returns the raw bytes.
@@ -108,6 +167,7 @@ func getClient() (*client.Client, *config.Credentials, error) {
 		return nil, nil, fmt.Errorf("invalid --timeout %q: %w", timeoutFlag, err)
 	}
 	c := client.New(creds.APIKey, creds.Region, creds.Workspace, verboseFlag, timeout)
+	c.SetDryRun(dryRunFlag)
 	return c, creds, nil
 }
 
