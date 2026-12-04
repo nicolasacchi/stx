@@ -91,12 +91,18 @@ func TestDryRunNeverSendsWrites(t *testing.T) {
 	client.Transport = ft
 	t.Cleanup(func() { client.Transport = nil })
 
-	previews := 0
+	// Per-flag fixtures so commands pass their own validation and reach the
+	// client (a command that fails validation proves nothing).
+	fixtures := map[string]string{"cdn-type": "stape", "connection-type": "stape"}
+	previewed := map[string]bool{}
+	gated := map[string]bool{}
+	var cur string
+	confirmObserver = func(string, string) { gated[cur] = true }
+	t.Cleanup(func() { confirmObserver = nil })
 	for _, leaf := range leaves(rootCmd) {
-		// Build candidate arg lists: positionals satisfying Args, then flag
-		// variations so commands with mutually exclusive flags still get run.
+		// Always pass the positionals Args accepts (prefer more than zero).
 		var pos []string
-		for n := 0; n <= 3; n++ {
+		for n := 3; n >= 0; n-- {
 			p := make([]string, n)
 			for i := range p {
 				p[i] = "x"
@@ -106,20 +112,42 @@ func TestDryRunNeverSendsWrites(t *testing.T) {
 				break
 			}
 		}
-		var flagSets [][]string
-		var common []string
+		common := map[string][]string{}
 		leaf.LocalNonPersistentFlags().VisitAll(func(f *pflag.Flag) {
 			switch {
 			case f.Name == "from-file" || f.Name == "options-file":
-				common = append(common, "--"+f.Name, body)
+				common[f.Name] = []string{"--" + f.Name, body}
 			case f.Name == "password-stdin" || f.Name == "off" || f.Name == "help":
 			case f.Value.Type() == "bool":
-				common = append(common, "--"+f.Name)
+				common[f.Name] = []string{"--" + f.Name}
 			case f.Value.Type() == "string":
-				common = append(common, "--"+f.Name, "x")
+				v := "x"
+				if fv, ok := fixtures[f.Name]; ok {
+					v = fv
+				}
+				common[f.Name] = []string{"--" + f.Name, v}
 			}
 		})
-		flagSets = append(flagSets, common, append([]string{"--off"}, without(common, "--on")...), nil)
+		build := func(drop ...string) []string {
+			var out []string
+			for k, v := range common {
+				skip := false
+				for _, d := range drop {
+					skip = skip || d == k
+				}
+				if !skip {
+					out = append(out, v...)
+				}
+			}
+			return out
+		}
+		flagSets := [][]string{
+			build(),
+			append(build("on"), "--off"),
+			build("from-file"), // e.g. containers update --name (GET then PUT)
+			build("name"),      // e.g. containers update --from-file
+			nil,
+		}
 		for _, fs := range flagSets {
 			resetFlags(leaf)
 			rootCmd.SetOut(io.Discard)
@@ -129,10 +157,11 @@ func TestDryRunNeverSendsWrites(t *testing.T) {
 			args = append(args, fs...)
 			args = append(args, "--dry-run")
 			rootCmd.SetArgs(args)
+			cur = leaf.CommandPath()
 			err := rootCmd.Execute()
 			var dry *client.DryRunError
 			if errors.As(err, &dry) {
-				previews++
+				previewed[leaf.CommandPath()] = true
 				var out, errb bytes.Buffer
 				if code := ReportError(err, &out, &errb); code != 0 || !strings.Contains(out.String(), `"dry_run": true`) {
 					t.Errorf("%v: dry-run preview code=%d out=%q", args, code, out.String())
@@ -149,19 +178,16 @@ func TestDryRunNeverSendsWrites(t *testing.T) {
 			t.Errorf("state-changing request sent under --dry-run: %s", r)
 		}
 	}
-	if previews < 15 {
-		t.Errorf("only %d commands reached the dry-run preview; the walk is not exercising the write paths", previews)
-	}
-}
-
-func without(in []string, drop string) []string {
-	var out []string
-	for _, s := range in {
-		if s != drop {
-			out = append(out, s)
+	// Every state-changing leaf must actually reach the client and be
+	// previewed in at least one run.
+	for _, leaf := range leaves(rootCmd) {
+		doc := strings.ToLower(leaf.Short + " " + leaf.Long)
+		marked := strings.Contains(doc, "requires --yes") || strings.Contains(doc, "destructive")
+		// gated = its RunE actually called confirmDestructive in some run.
+		if (marked || gated[leaf.CommandPath()]) && !previewed[leaf.CommandPath()] {
+			t.Errorf("%s: write command never reached the dry-run preview; fix the test fixture", leaf.CommandPath())
 		}
 	}
-	return out
 }
 
 func TestConfirmDestructive_WriteLockedExit6(t *testing.T) {

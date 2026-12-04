@@ -70,11 +70,17 @@ func init() {
 	)
 }
 
+// confirmObserver is a test hook called on every confirmDestructive.
+var confirmObserver func(method, path string)
+
 // confirmDestructive gates a state-changing command. It returns nil when --yes
 // (or --confirm) was set, or under --dry-run (the client then refuses to send
 // the write and the preview is printed instead). Otherwise it returns a
 // write_locked error: exit 6 with the fleet JSON error envelope.
 func confirmDestructive(method, path string) error {
+	if confirmObserver != nil {
+		confirmObserver(method, path)
+	}
 	if yesFlag || dryRunFlag {
 		return nil
 	}
