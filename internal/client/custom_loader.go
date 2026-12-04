@@ -15,5 +15,5 @@ import (
 //	webGtmId, domain, source (enum), dataLayerObjectName,
 //	userIdentifierType (enum), userIdentifierValue, sameOriginPath
 func (c *Client) GenerateCustomLoader(ctx context.Context, container string, body any) ([]byte, error) {
-	return c.Post(ctx, "/api/v2/container/"+url.PathEscape(container)+"/custom-loader", body)
+	return c.PostRead(ctx, "/api/v2/container/"+url.PathEscape(container)+"/custom-loader", body)
 }

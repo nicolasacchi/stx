@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"os"
 
 	"github.com/nicolasacchi/stx/internal/commands"
@@ -12,14 +11,6 @@ var version = "dev"
 func main() {
 	commands.SetVersion(version)
 	if err := commands.Execute(); err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
-		os.Exit(exitCode(err))
+		os.Exit(commands.ReportError(err, os.Stdout, os.Stderr))
 	}
-}
-
-func exitCode(err error) int {
-	if ec, ok := err.(interface{ ExitCode() int }); ok {
-		return ec.ExitCode()
-	}
-	return 1
 }
