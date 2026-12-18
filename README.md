@@ -2,7 +2,7 @@
 
 Read-and-write CLI for the [Stape API](https://api.app.eu.stape.io/api/doc). Go, single binary, JSON output, gjson `--jq` filters, multi-region (EU / global), multi-project (`~/.config/stx/config.toml`), multi-workspace (`X-WORKSPACE` header).
 
-**Status (v1.1)**: complete. Full Stape API v2.0.0 coverage (83 endpoints + synthetic helpers) + parallel-fetch `overview` dashboard + tagged binary releases via goreleaser. M6 closes the brief.
+**Status (v1.2)**: complete. `--dry-run` previews every state-changing command (including local config writes) without sending or saving anything; unconfirmed writes exit 6 (`write_locked`); writes are never retried on 5xx. Full Stape API v2.0.0 coverage (83 endpoints + synthetic helpers) + parallel-fetch `overview` dashboard + tagged binary releases via goreleaser. M6 closes the brief.
 
 ## Install
 

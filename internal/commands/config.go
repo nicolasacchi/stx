@@ -51,7 +51,7 @@ var configAddCmd = &cobra.Command{
 		if cfg.DefaultProject == "" {
 			cfg.DefaultProject = name
 		}
-		if err := config.Save(cfg); err != nil {
+		if err := saveConfig(cfg, map[string]any{"action": "add", "project": name, "region": region}); err != nil {
 			return err
 		}
 		path, _ := config.Path()
@@ -107,7 +107,7 @@ var configUseCmd = &cobra.Command{
 			return fmt.Errorf("project %q not found", name)
 		}
 		cfg.DefaultProject = name
-		if err := config.Save(cfg); err != nil {
+		if err := saveConfig(cfg, map[string]any{"action": "use", "project": name}); err != nil {
 			return err
 		}
 		fmt.Printf("default project: %s\n", name)
@@ -139,7 +139,7 @@ var configRemoveCmd = &cobra.Command{
 				break
 			}
 		}
-		if err := config.Save(cfg); err != nil {
+		if err := saveConfig(cfg, map[string]any{"action": "remove", "project": name}); err != nil {
 			return err
 		}
 		fmt.Printf("removed project %q\n", name)
@@ -208,6 +208,21 @@ func init() {
 
 	configCmd.AddCommand(configAddCmd, configListCmd, configUseCmd, configRemoveCmd, configCurrentCmd, configDoctorCmd)
 	_ = client.MaxRetries // keep import live
+}
+
+// saveConfig writes the local config file, or under --dry-run returns a
+// *client.DryRunError describing the change (never including the API key)
+// without touching the file.
+func saveConfig(cfg *config.Config, change map[string]any) error {
+	if dryRunFlag {
+		path, err := config.Path()
+		if err != nil {
+			return err
+		}
+		body, _ := json.Marshal(change)
+		return &client.DryRunError{Method: "WRITE", Path: path, Body: body}
+	}
+	return config.Save(cfg)
 }
 
 func redact(s string) string {

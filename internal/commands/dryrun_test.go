@@ -225,3 +225,48 @@ func TestConfirmFlagIsAliasOfYes(t *testing.T) {
 	}
 	resetFlags(rootCmd)
 }
+
+func TestConfigWritesHonourDryRun(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	path := filepath.Join(dir, "stx", "config.toml")
+	cases := [][]string{
+		{"config", "add", "demo", "--api-key", "secret-key-123456"},
+		{"config", "use", "demo"},
+		{"config", "remove", "demo"},
+	}
+	// Seed a real config first (no --dry-run) so use/remove have a target.
+	resetFlags(configAddCmd)
+	rootCmd.SetOut(io.Discard)
+	rootCmd.SetErr(io.Discard)
+	rootCmd.SetArgs([]string{"config", "add", "demo", "--api-key", "seed-key-123456"})
+	if err := rootCmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range cases {
+		resetFlags(configAddCmd)
+		rootCmd.SetArgs(append(args, "--dry-run"))
+		err := rootCmd.Execute()
+		var dry *client.DryRunError
+		if !errors.As(err, &dry) {
+			t.Fatalf("%v: want DryRunError, got %v", args, err)
+		}
+		var out, errb bytes.Buffer
+		if code := ReportError(err, &out, &errb); code != 0 || !strings.Contains(out.String(), `"dry_run": true`) {
+			t.Errorf("%v: code=%d out=%q", args, code, out.String())
+		}
+		if strings.Contains(out.String(), "secret-key") {
+			t.Errorf("%v: preview leaks the API key", args)
+		}
+		after, _ := os.ReadFile(path)
+		if string(after) != string(before) {
+			t.Errorf("%v: config file changed under --dry-run", args)
+		}
+	}
+	resetFlags(configAddCmd)
+}
