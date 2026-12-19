@@ -258,6 +258,14 @@ Retries: 429 is retried for any method (Retry-After honoured, capped at 60s); ne
 are retried only for idempotent methods (GET/PUT/DELETE) and the read-only POSTs
 (`domains validate|revalidate`, `custom-loader`), never for other POST/PATCH writes.
 
+## Agent sessions and `--limit`
+
+When `CLAUDECODE` is set, JSON-array results are capped to a default number of rows and a note on stderr
+says so. Pass `--limit N` (larger than the rows shown) to raise the cap to N. Outside agent sessions the
+row count is not changed by the client; `--limit` stays a server-side parameter (used by `containers list`).
+
+`make refresh-spec ARGS=--dry-run` fetches and validates the OpenAPI spec but writes nothing.
+
 ## Roadmap
 
 - [x] M1: `containers list/get`, `config` group, `analytics info/browsers/clients`, `monitoring logs aggregated/detailed/trace`, `--timeout` flag, table output for `monitoring logs detailed`
@@ -274,11 +282,3 @@ are retried only for idempotent methods (GET/PUT/DELETE) and the read-only POSTs
 ## License
 
 MIT
-
-## Agent sessions and `--limit`
-
-When `CLAUDECODE` is set, JSON-array results are capped to a default number of rows and a note on stderr
-says so. Pass `--limit N` (larger than the rows shown) to raise the cap to N. Outside agent sessions the
-row count is not changed by the client; `--limit` stays a server-side parameter (used by `containers list`).
-
-`make refresh-spec ARGS=--dry-run` fetches and validates the OpenAPI spec but writes nothing.
