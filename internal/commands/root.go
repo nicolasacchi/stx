@@ -14,6 +14,7 @@ import (
 
 	"github.com/nicolasacchi/stx/internal/client"
 	"github.com/nicolasacchi/stx/internal/config"
+	"github.com/nicolasacchi/stx/internal/output"
 )
 
 // Persistent flag values. cobra binds these in init().
@@ -37,6 +38,9 @@ var rootCmd = &cobra.Command{
 	Long:          "Read-and-write CLI for the Stape API. JSON output, gjson --jq filters, multi-region, multi-project, multi-workspace.",
 	SilenceUsage:  true,
 	SilenceErrors: true,
+	PersistentPreRun: func(*cobra.Command, []string) {
+		output.AgentLimit = limitFlag
+	},
 }
 
 // SetVersion is called by main.go before Execute.
@@ -129,7 +133,7 @@ func ReportError(err error, stdout, stderr io.Writer) int {
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(env)
-	fmt.Fprintln(stderr, "error:", err)
+	_, _ = fmt.Fprintln(stderr, "error:", err)
 	return code
 }
 

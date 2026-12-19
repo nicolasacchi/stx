@@ -270,3 +270,38 @@ func TestConfigWritesHonourDryRun(t *testing.T) {
 	}
 	resetFlags(configAddCmd)
 }
+
+func TestUsersExportCSVHonoursDryRun(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("STAPE_API_KEY", "test-key")
+	ft := &fakeTransport{}
+	client.Transport = ft
+	t.Cleanup(func() { client.Transport = nil })
+	target := filepath.Join(dir, "users.csv")
+
+	resetFlags(usersExportCSVCmd)
+	rootCmd.SetOut(io.Discard)
+	rootCmd.SetErr(io.Discard)
+	rootCmd.SetArgs([]string{"users", "export-csv", "--out", target, "--dry-run"})
+	err := rootCmd.Execute()
+	t.Cleanup(func() { resetFlags(usersExportCSVCmd) })
+	var dry *client.DryRunError
+	if !errors.As(err, &dry) {
+		t.Fatalf("want DryRunError, got %v", err)
+	}
+	if dry.Path != target {
+		t.Errorf("preview path = %q, want %q", dry.Path, target)
+	}
+	if _, statErr := os.Stat(target); !os.IsNotExist(statErr) {
+		t.Errorf("file written under --dry-run (stat err=%v)", statErr)
+	}
+	if len(ft.reqs) != 0 {
+		t.Errorf("requests sent under --dry-run: %v", ft.reqs)
+	}
+	var out, errb bytes.Buffer
+	if code := ReportError(err, &out, &errb); code != 0 || !strings.Contains(out.String(), target) {
+		t.Errorf("code=%d out=%q", code, out.String())
+	}
+}

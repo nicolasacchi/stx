@@ -123,13 +123,3 @@ func (rs *recordingServer) assertHeader(t *testing.T, name, want string) {
 func (rs *recordingServer) hasHeader(name string) bool {
 	return rs.headers.Get(name) != ""
 }
-
-// dump returns a debug string for failure messages.
-func (rs *recordingServer) dump() string {
-	return strings.Join([]string{
-		"method=" + rs.method,
-		"path=" + rs.path,
-		"query=" + rs.rawQuery,
-		"body=" + string(rs.body),
-	}, " ")
-}

@@ -157,7 +157,7 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 		if attempt > 0 {
 			delay := backoffDelay(lastErr, attempt)
 			if c.verbose {
-				fmt.Fprintf(httpStderr(), "stx: retry %d/%d after %s\n", attempt, MaxRetries, delay)
+				_, _ = fmt.Fprintf(httpStderr(), "stx: retry %d/%d after %s\n", attempt, MaxRetries, delay)
 			}
 			select {
 			case <-ctx.Done():
@@ -180,7 +180,7 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 		}
 
 		if c.verbose {
-			fmt.Fprintf(httpStderr(), "stx: %s %s\n", method, full)
+			_, _ = fmt.Fprintf(httpStderr(), "stx: %s %s\n", method, full)
 		}
 
 		resp, err := c.http.Do(req)
@@ -200,10 +200,10 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 		}
 
 		respBody, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
+		_ = resp.Body.Close()
 
 		if c.verbose {
-			fmt.Fprintf(httpStderr(), "stx: -> %d (%d bytes)\n", resp.StatusCode, len(respBody))
+			_, _ = fmt.Fprintf(httpStderr(), "stx: -> %d (%d bytes)\n", resp.StatusCode, len(respBody))
 		}
 
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {

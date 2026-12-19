@@ -9,7 +9,8 @@
 //
 // Usage:
 //
-//	go run ./internal/openapi/refresh.go
+//	go run ./internal/openapi/refresh.go            # fetch and write the spec
+//	go run ./internal/openapi/refresh.go --dry-run  # fetch and validate, write nothing
 //
 // Manual fallback if the scrape ever breaks:
 //  1. Open https://api.app.eu.stape.io/api/doc in a browser
@@ -26,6 +27,8 @@ import (
 	"os"
 	"regexp"
 	"strings"
+
+	"github.com/nicolasacchi/stx/internal/openapi"
 )
 
 const (
@@ -34,18 +37,24 @@ const (
 )
 
 func main() {
-	if err := run(); err != nil {
+	dryRun := false
+	for _, a := range os.Args[1:] {
+		if a == "--dry-run" || a == "-dry-run" {
+			dryRun = true
+		}
+	}
+	if err := run(dryRun); err != nil {
 		fmt.Fprintln(os.Stderr, "refresh-spec failed:", err)
 		os.Exit(1)
 	}
 }
 
-func run() error {
+func run(dryRun bool) error {
 	resp, err := http.Get(specURL)
 	if err != nil {
 		return fmt.Errorf("fetch %s: %w", specURL, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != 200 {
 		return fmt.Errorf("fetch %s: status %d (Stape may have changed Swagger UI)", specURL, resp.StatusCode)
 	}
@@ -83,10 +92,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(outPath, out, 0644); err != nil {
+	msg, err := openapi.WriteSpec(outPath, out, dryRun)
+	if err != nil {
 		return err
 	}
-
-	fmt.Printf("wrote %s — %d bytes, %d endpoints, version=%v\n", outPath, len(out), len(paths), info["version"])
+	fmt.Printf("%s — %d endpoints, version=%v\n", msg, len(paths), info["version"])
 	return nil
 }

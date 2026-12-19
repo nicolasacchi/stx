@@ -18,6 +18,19 @@ import (
 	"github.com/tidwall/gjson"
 )
 
+// AgentLimit is the value of the global --limit flag (0 = unset). It only
+// affects agent sessions: it replaces the default agent row cap, so that
+// "--limit N" really returns up to N rows there. Outside agent sessions the
+// row count is unchanged (--limit stays a server-side parameter).
+var AgentLimit int
+
+func agentLimit() int {
+	if cliout.AgentMode() {
+		return AgentLimit
+	}
+	return 0
+}
+
 // PrintData writes data to stdout. Behaviour:
 //   - TTY + command has a column map + !jsonMode + no jqFilter → table render
 //   - otherwise → JSON (with optional gjson --jq filter)
@@ -25,9 +38,9 @@ import (
 // The command key is "<group>.<leaf>" (e.g. "containers.list").
 func PrintData(command string, data []byte, jsonMode bool, jqFilter string) error {
 	// Agent-mode row cap: under CLAUDECODE an unbounded JSON-array result caps to
-	// AgentRowCap (shape preserved, stderr-noted). stx's --limit is server-side
-	// (0 = API default), so this is the client-side safety net for agents.
-	data = cliout.CapAgentArray(data, 0)
+	// AgentRowCap (shape preserved, stderr-noted). An explicit --limit N (see
+	// AgentLimit) replaces the cap, which is what the stderr hint asks for.
+	data = cliout.CapAgentArrayFlag(data, agentLimit(), "limit")
 
 	useTable := !jsonMode && jqFilter == "" && IsTTY()
 	if useTable {
