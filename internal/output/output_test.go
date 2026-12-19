@@ -85,3 +85,17 @@ func TestIsTTY_NotForPipe(t *testing.T) {
 	// We don't assert a specific value (depends on environment), but exercise the code.
 	_ = IsTTY()
 }
+
+func TestAgentLimit(t *testing.T) {
+	t.Cleanup(func() { AgentLimit = 0 })
+	AgentLimit = 500
+
+	t.Setenv("CLAUDECODE", "1")
+	if got := agentLimit(); got != 500 {
+		t.Errorf("agent session: got %d, want 500", got)
+	}
+	t.Setenv("CLAUDECODE", "")
+	if got := agentLimit(); got != 0 {
+		t.Errorf("human session must keep --limit server-side only: got %d", got)
+	}
+}

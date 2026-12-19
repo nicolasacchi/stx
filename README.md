@@ -197,7 +197,7 @@ Agency sub-user management. Most endpoints return 403 on personal accounts.
 - `stx users create --username <name> {--password <pass> | --password-stdin} [--name-first] [--name-last] [--send-email] --yes` — `--password-stdin` preferred for scripts (avoids `ps` leak)
 - `stx users attach --email <addr> --has-no-products [--product-name <p>] --yes`
 - `stx users detach <id> --yes`
-- `stx users export-csv [--out <file>]` — returns `text/csv`; `--jq` not supported
+- `stx users export-csv [--out <file>]` — returns `text/csv`; `--jq` not supported; under `--dry-run` with `--out` nothing is fetched or written and the preview names the file
 
 ### `api-keys`
 Account API key management. Secret value is shown ONCE at creation; `list` returns metadata only.
@@ -244,7 +244,7 @@ The response wraps in `{body: [...]}` (array directly under `body`, NOT `body.it
 | 0 | success |
 | 1 | generic error |
 | 2 | unauthorized (401/403) — wrong key, wrong region, wrong workspace |
-| 3 | validation (400) |
+| 3 | validation (400, 409, 422) |
 | 4 | not found (404) |
 | 5 | rate limited (429) |
 | 6 | `write_locked` — a state-changing command was run without `--yes` / `--confirm` |
@@ -274,3 +274,11 @@ are retried only for idempotent methods (GET/PUT/DELETE) and the read-only POSTs
 ## License
 
 MIT
+
+## Agent sessions and `--limit`
+
+When `CLAUDECODE` is set, JSON-array results are capped to a default number of rows and a note on stderr
+says so. Pass `--limit N` (larger than the rows shown) to raise the cap to N. Outside agent sessions the
+row count is not changed by the client; `--limit` stays a server-side parameter (used by `containers list`).
+
+`make refresh-spec ARGS=--dry-run` fetches and validates the OpenAPI spec but writes nothing.

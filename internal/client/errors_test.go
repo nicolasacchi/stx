@@ -38,6 +38,8 @@ func TestAPIError_ExitCode(t *testing.T) {
 		401: 2,
 		403: 2,
 		404: 4,
+		409: 3,
+		422: 3,
 		429: 5,
 		500: 1,
 		502: 1,
