@@ -18,7 +18,6 @@ var configCmd = &cobra.Command{
 }
 
 var (
-	configAddName             string
 	configAddAPIKey           string
 	configAddRegion           string
 	configAddWorkspace        string
