@@ -19,7 +19,7 @@ tidy:
 	go mod tidy
 
 refresh-spec:
-	go run ./internal/openapi/refresh.go
+	go run ./internal/openapi/refresh.go $(ARGS)
 
 release-dryrun:
 	goreleaser release --snapshot --clean

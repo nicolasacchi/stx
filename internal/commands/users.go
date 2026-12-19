@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/nicolasacchi/stx/internal/client"
 	"github.com/nicolasacchi/stx/internal/output"
 )
 
@@ -196,7 +197,8 @@ var usersExportCSVCmd = &cobra.Command{
 	Long: `Returns Content-Type: text/csv. The output bypasses the JSON
 formatting layer entirely.
 
-  --out <file>    write to file (mode 0644)
+  --out <file>    write to file (mode 0644); under --dry-run nothing is
+                  fetched or written and the preview names the file
   (default)       write raw bytes to stdout
 
 --jq is not supported on this command and will return an error.`,
@@ -204,6 +206,9 @@ formatting layer entirely.
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if jqFlag != "" {
 			return fmt.Errorf("--jq not supported on users export-csv (response is text/csv)")
+		}
+		if dryRunFlag && usersExportOut != "" {
+			return &client.DryRunError{Method: "WRITE", Path: usersExportOut}
 		}
 		c, _, err := getClient()
 		if err != nil {
