@@ -38,6 +38,9 @@ stx overview <container>
 # Replaces manual log.csv panel download — last 5 minutes of outgoing traffic
 stx monitoring logs detailed <container> --since 5m
 
+# Counts per platform and event type for yesterday (whole UTC days)
+stx monitoring logs aggregated <container> --since 24h
+
 # Filter by GTM event
 stx monitoring logs detailed <container> --since 1h --event-type Purchase
 
@@ -85,7 +88,7 @@ region    = "eu"
 | `--project` | `default_project` | Named project block |
 | `--json` | (auto) | Force JSON output (default on pipe) |
 | `--jq <expr>` | none | gjson filter (NOT real jq) |
-| `--limit <n>` | API default | Cap result count |
+| `--limit <n>` | none | Cap the rows printed (100 by default when `CLAUDECODE` is set) |
 | `--timeout <dur>` | `30s` | HTTP timeout (e.g. `60s`, `2m`) |
 | `--yes` / `--confirm` | off | Confirm state-changing commands (without it they refuse with exit 6) |
 | `--dry-run` | off | Print the intended mutation (method, path, body) as JSON and exit 0; no state-changing request is sent. Reads still run. Works without `--yes` |
@@ -169,8 +172,8 @@ Notes:
 
 ### `monitoring logs`
 Outgoing request logs — replaces the manual `log.csv` panel download.
-- `stx monitoring logs aggregated <id> [--since 1h | --from --to] [--platform] [--event-type]`
-- `stx monitoring logs detailed <id> [--since 5m | --from --to] [--platform] [--event-type]` — TTY renders a table; pipe emits JSON
+- `stx monitoring logs aggregated <id> [--since 24h | --from --to] [--platform] [--event-type]` — the API counts whole UTC days: a window returns the full total of every day it touches and nothing for the current day, so `--since 1h` is empty. A note on stderr names the days covered
+- `stx monitoring logs detailed <id> [--since 5m | --from --to] [--platform] [--event-type]` — TTY renders a table; pipe emits JSON. The API returns at most the newest 1,000 entries of a window (`body.partial` is then `true`); a note on stderr gives the time range covered and the `--from`/`--to` that reads the older ones
 - `stx monitoring logs trace <id> --trace-id <uuid> [--date now]` — single trace by ID (date defaults to now)
 
 ### `monitoring rules`
@@ -212,7 +215,7 @@ Stape Partner Tracking Checker. Each `create` consumes monthly quota.
 
 ### `overview`
 Parallel-fetch dashboard for a container.
-- `stx overview <container>` — TTY: multi-section summary (container details, custom-loader state, domains, monitoring, recent traffic, analytics state). Pipe / `--json`: combined JSON `{container, domains, rules, emails, logs_1h}` for downstream tooling.
+- `stx overview <container>` — TTY: multi-section summary (container details, custom-loader state, domains, monitoring, traffic of the last complete UTC day, analytics state). Pipe / `--json`: combined JSON `{container, domains, rules, emails, logs_last_day, logs_date}` for downstream tooling; `logs_date` is the UTC day that `logs_last_day` counts.
 - 5 HTTP calls in parallel via `sync.WaitGroup`; ~500ms total against `api.app.eu.stape.io`. Per-section errors degrade gracefully (`(error: …)`) instead of failing the whole command.
 
 ### `resources`
@@ -256,13 +259,15 @@ A `--dry-run` preview exits 0.
 
 Retries: 429 is retried for any method (Retry-After honoured, capped at 60s); network errors and 5xx
 are retried only for idempotent methods (GET/PUT/DELETE) and the read-only POSTs
-(`domains validate|revalidate`, `custom-loader`), never for other POST/PATCH writes.
+(`domains validate|revalidate`, `custom-loader`), never for other POST/PATCH writes. A response cut off in
+transit counts as a network error.
 
 ## Agent sessions and `--limit`
 
-When `CLAUDECODE` is set, JSON-array results are capped to a default number of rows and a note on stderr
-says so. Pass `--limit N` (larger than the rows shown) to raise the cap to N. Outside agent sessions the
-row count is not changed by the client; `--limit` stays a server-side parameter (used by `containers list`).
+`--limit N` caps the rows printed: a top-level array, or the array under `body.items` or `body`; the rest of
+the envelope stays. When `CLAUDECODE` is set and `--limit` is not, the cap is 100 rows. A note on stderr says
+when rows were left out, and `--limit` with a larger number gets them. Without `CLAUDECODE` and without
+`--limit` every row is printed. `containers list` also sends `--limit` to the API.
 
 `make refresh-spec ARGS=--dry-run` fetches and validates the OpenAPI spec but writes nothing.
 

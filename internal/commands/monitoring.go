@@ -3,8 +3,11 @@ package commands
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/tidwall/gjson"
 
 	"github.com/nicolasacchi/stx/internal/client"
 	"github.com/nicolasacchi/stx/internal/output"
@@ -320,10 +323,17 @@ var logsCmd = &cobra.Command{
 
 var logsAggregatedCmd = &cobra.Command{
 	Use:   "aggregated <container>",
-	Short: "Aggregated outgoing log counts",
-	Args:  cobra.MaximumNArgs(1),
+	Short: "Aggregated outgoing log counts, per whole UTC day",
+	Long: `Outgoing log counts per platform and event type.
+
+The API counts whole UTC days: a window returns the full total of every day it
+touches, and nothing for the current day. A window that lies within today
+(--since 1h) is therefore empty: use --since 24h, or --from/--to on past days.`,
+	Args: cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runLogsRange(args, "monitoring.logs.aggregated", func(c *client.Client, id string, q client.LogsQuery) ([]byte, error) {
+		return runLogsRange(args, "monitoring.logs.aggregated", func(q client.LogsQuery, _ []byte) string {
+			return aggregatedNote(q, time.Now())
+		}, func(c *client.Client, id string, q client.LogsQuery) ([]byte, error) {
 			return c.ListLogsAggregated(ctx(), id, q)
 		})
 	},
@@ -332,9 +342,14 @@ var logsAggregatedCmd = &cobra.Command{
 var logsDetailedCmd = &cobra.Command{
 	Use:   "detailed <container>",
 	Short: "Detailed outgoing log entries (per request)",
-	Args:  cobra.MaximumNArgs(1),
+	Long: `Outgoing log entries, one per request.
+
+The API returns at most the newest 1,000 entries of a window and marks a cut
+answer with body.partial = true. stx then says on stderr which time range the
+entries cover and which --from/--to reads the older ones.`,
+	Args: cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runLogsRange(args, "monitoring.logs.detailed", func(c *client.Client, id string, q client.LogsQuery) ([]byte, error) {
+		return runLogsRange(args, "monitoring.logs.detailed", partialNote, func(c *client.Client, id string, q client.LogsQuery) ([]byte, error) {
 			return c.ListLogsDetailed(ctx(), id, q)
 		})
 	},
@@ -374,7 +389,63 @@ var logsTraceCmd = &cobra.Command{
 	},
 }
 
-func runLogsRange(args []string, cmdKey string, call func(*client.Client, string, client.LogsQuery) ([]byte, error)) error {
+// aggregatedNote says which days an aggregated answer counts, as the API rounds
+// the window to whole UTC days and has nothing for the current one.
+func aggregatedNote(q client.LogsQuery, now time.Time) string {
+	const rule = "the API counts whole UTC days and leaves out the current one"
+	today := now.UTC().Truncate(24 * time.Hour)
+	if q.Start >= today.Unix() {
+		return rule + "; this window starts today or later, so there is nothing to count: use --since 24h, or --from/--to on past days"
+	}
+	if q.Start == 0 {
+		return rule
+	}
+	last := today.Add(-time.Second)
+	if q.End > 0 && q.End < last.Unix() {
+		last = time.Unix(q.End, 0).UTC()
+	}
+	return fmt.Sprintf("%s; this answer covers %s to %s", rule, time.Unix(q.Start, 0).UTC().Format(time.DateOnly), last.Format(time.DateOnly))
+}
+
+// partialNote says which part of the window a detailed answer covers when the
+// API cut it (body.partial), and how to read on. Empty when nothing was cut.
+func partialNote(q client.LogsQuery, data []byte) string {
+	if !gjson.GetBytes(data, "body.partial").Bool() {
+		return ""
+	}
+	const rule = "the API cut this answer to the newest events of the window"
+	var oldest, newest int64
+	dates := gjson.GetBytes(data, "body.items.#.Date").Array()
+	for i, d := range dates {
+		if i == 0 || d.Int() < oldest {
+			oldest = d.Int()
+		}
+		newest = max(newest, d.Int())
+	}
+	if oldest == 0 {
+		return rule
+	}
+	covered := fmt.Sprintf("%s: %d events from %s to %s", rule, len(dates), utcTime(oldest), utcTime(newest))
+	// The end is exclusive: one second more, so that the events of the oldest
+	// second that did not fit are not skipped. When that is the window just
+	// read, a single second overflows: step over it, or the caller never moves on.
+	end, caveat := oldest+1, "events of that second may repeat"
+	if q.End > 0 && end >= q.End {
+		end, caveat = oldest, "this second alone has more events than one answer holds: narrow it with --platform or --event-type"
+	}
+	if end <= q.Start {
+		return covered + "; " + caveat
+	}
+	from := ""
+	if q.Start > 0 {
+		from = "--from " + utcTime(q.Start) + " "
+	}
+	return fmt.Sprintf("%s; for older ones use %s--to %s (%s)", covered, from, utcTime(end), caveat)
+}
+
+func utcTime(sec int64) string { return time.Unix(sec, 0).UTC().Format(time.RFC3339) }
+
+func runLogsRange(args []string, cmdKey string, note func(client.LogsQuery, []byte) string, call func(*client.Client, string, client.LogsQuery) ([]byte, error)) error {
 	c, creds, err := getClient()
 	if err != nil {
 		return err
@@ -390,6 +461,9 @@ func runLogsRange(args []string, cmdKey string, call func(*client.Client, string
 	data, err := call(c, id, q)
 	if err != nil {
 		return err
+	}
+	if n := note(q, data); n != "" {
+		_, _ = fmt.Fprintln(os.Stderr, "note:", n)
 	}
 	return output.PrintData(cmdKey, data, jsonFlag, jqFlag)
 }
@@ -429,7 +503,7 @@ func init() {
 	for _, c := range []*cobra.Command{logsAggregatedCmd, logsDetailedCmd} {
 		c.Flags().StringVar(&logsFromFlag, "from", "", "start time (e.g. 1h ago, RFC3339, epoch)")
 		c.Flags().StringVar(&logsToFlag, "to", "", "end time (default: now when --from set)")
-		c.Flags().StringVar(&logsSinceFlag, "since", "", "shorthand: start=now-<dur>, end=now (e.g. 5m, 1h)")
+		c.Flags().StringVar(&logsSinceFlag, "since", "", "shorthand: start=now-<dur>, end=now (e.g. 5m, 24h)")
 		c.Flags().StringVar(&logsPlatformFlag, "platform", "", "filter by platform (e.g. Facebook)")
 		c.Flags().StringVar(&logsEventTypeFlag, "event-type", "", "filter by event type (e.g. PageView)")
 	}

@@ -13,22 +13,30 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 
 	cliout "github.com/nicolasacchi/clicore/output"
 	"github.com/tidwall/gjson"
 )
 
-// AgentLimit is the value of the global --limit flag (0 = unset). It only
-// affects agent sessions: it replaces the default agent row cap, so that
-// "--limit N" really returns up to N rows there. Outside agent sessions the
-// row count is unchanged (--limit stays a server-side parameter).
-var AgentLimit int
+// Limit is the value of the global --limit flag (0 = unset). Set, it caps the
+// rows printed. Unset, agent sessions get clicore's default row cap and
+// everybody else gets every row.
+var Limit int
 
-func agentLimit() int {
-	if cliout.AgentMode() {
-		return AgentLimit
+// capRows applies the row cap to the rows of an answer: a top-level array, or
+// the array under body.items or body in Stape's {body, error} envelope, whose
+// other fields stay as they are. A cut is noted on stderr.
+func capRows(data []byte) []byte {
+	for _, path := range []string{"body.items", "body"} {
+		rows := gjson.GetBytes(data, path)
+		if !rows.IsArray() || rows.Index == 0 {
+			continue
+		}
+		capped := cliout.CapAgentArrayFlag([]byte(rows.Raw), Limit, "limit")
+		return slices.Concat(data[:rows.Index], capped, data[rows.Index+len(rows.Raw):])
 	}
-	return 0
+	return cliout.CapAgentArrayFlag(data, Limit, "limit")
 }
 
 // PrintData writes data to stdout. Behaviour:
@@ -37,10 +45,7 @@ func agentLimit() int {
 //
 // The command key is "<group>.<leaf>" (e.g. "containers.list").
 func PrintData(command string, data []byte, jsonMode bool, jqFilter string) error {
-	// Agent-mode row cap: under CLAUDECODE an unbounded JSON-array result caps to
-	// AgentRowCap (shape preserved, stderr-noted). An explicit --limit N (see
-	// AgentLimit) replaces the cap, which is what the stderr hint asks for.
-	data = cliout.CapAgentArrayFlag(data, agentLimit(), "limit")
+	data = capRows(data)
 
 	useTable := !jsonMode && jqFilter == "" && IsTTY()
 	if useTable {

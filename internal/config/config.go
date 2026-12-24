@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"github.com/BurntSushi/toml"
 	cliconfig "github.com/nicolasacchi/clicore/config"
@@ -48,7 +49,18 @@ var ErrNoCredentials = errors.New("API key required: use --api-key flag, STAPE_A
 func LoadCredentials(apiKeyFlag, regionFlag, workspaceFlag, projectFlag string) (*Credentials, error) {
 	creds := &Credentials{}
 
-	cfg, _ := Load() // missing config is OK; we'll fall through to flag/env
+	// A file that is there but cannot be read is an error, and so is a --project
+	// that is not in it: falling back to the environment would use the
+	// credentials of another account without a word.
+	cfg, err := Load()
+	if err != nil {
+		if _, pathErr := Path(); pathErr == nil && !errors.Is(err, syscall.ENOTDIR) {
+			return nil, err
+		}
+	}
+	if cfg == nil && projectFlag != "" {
+		return nil, fmt.Errorf("project %q not found: there is no config file", projectFlag)
+	}
 
 	// Pick a project block to read defaults from
 	var proj *Project
@@ -103,7 +115,7 @@ func Load() (*Config, error) {
 	}
 	var cfg Config
 	if err := toml.Unmarshal(data, &cfg); err != nil {
-		return nil, fmt.Errorf("parse %s: %w", path, err)
+		return nil, fmt.Errorf("parse %s: %w", path, cliconfig.SafeParseError(err))
 	}
 	if cfg.Projects == nil {
 		cfg.Projects = map[string]Project{}

@@ -10,11 +10,11 @@ import (
 	"time"
 
 	"github.com/nicolasacchi/clicore/cierrors"
-	"github.com/spf13/cobra"
-
+	"github.com/nicolasacchi/clicore/cobrahelp"
 	"github.com/nicolasacchi/stx/internal/client"
 	"github.com/nicolasacchi/stx/internal/config"
 	"github.com/nicolasacchi/stx/internal/output"
+	"github.com/spf13/cobra"
 )
 
 // Persistent flag values. cobra binds these in init().
@@ -39,7 +39,7 @@ var rootCmd = &cobra.Command{
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	PersistentPreRun: func(*cobra.Command, []string) {
-		output.AgentLimit = limitFlag
+		output.Limit = limitFlag
 	},
 }
 
@@ -50,7 +50,7 @@ func SetVersion(v string) {
 
 // Execute runs the root command.
 func Execute() error {
-	return rootCmd.Execute()
+	return cobrahelp.Execute(rootCmd)
 }
 
 func init() {
@@ -61,7 +61,7 @@ func init() {
 	rootCmd.PersistentFlags().BoolVar(&jsonFlag, "json", false, "Force JSON output even on TTY")
 	rootCmd.PersistentFlags().StringVar(&jqFlag, "jq", "", "gjson filter expression (NOT real jq)")
 	rootCmd.PersistentFlags().BoolVarP(&verboseFlag, "verbose", "v", false, "Log HTTP requests to stderr")
-	rootCmd.PersistentFlags().IntVar(&limitFlag, "limit", 0, "Cap result count (0 = API default)")
+	rootCmd.PersistentFlags().IntVar(&limitFlag, "limit", 0, "Cap the rows printed (0 = no cap; 100 when CLAUDECODE is set)")
 	rootCmd.PersistentFlags().StringVar(&timeoutFlag, "timeout", "30s", "HTTP timeout (e.g. 60s, 2m)")
 	rootCmd.PersistentFlags().BoolVar(&yesFlag, "yes", false, "Confirm destructive commands (alias: --confirm)")
 	rootCmd.PersistentFlags().BoolVar(&yesFlag, "confirm", false, "Alias for --yes")

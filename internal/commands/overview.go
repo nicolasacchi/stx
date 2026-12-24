@@ -11,7 +11,6 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/nicolasacchi/stx/internal/client"
-	"github.com/nicolasacchi/stx/internal/timeparse"
 )
 
 type fetchResult struct {
@@ -24,7 +23,7 @@ var overviewCmd = &cobra.Command{
 	Short: "Parallel-fetch dashboard for a container",
 	Long: `Fan-out 5 read calls in parallel and render a multi-section summary:
 container details, custom-loader / sGTM state, domains, monitoring config,
-recent traffic. Useful for a quick daily check.
+traffic of the last complete UTC day. Useful for a quick daily check.
 
 Use --json to get a single combined JSON object instead of the dashboard.`,
 	Args: cobra.MaximumNArgs(1),
@@ -38,6 +37,7 @@ Use --json to get a single combined JSON object instead of the dashboard.`,
 			return err
 		}
 
+		day := lastCompleteDay(time.Now())
 		var (
 			container, domains, rules, emails, logs fetchResult
 			wg                                      sync.WaitGroup
@@ -61,9 +61,7 @@ Use --json to get a single combined JSON object instead of the dashboard.`,
 		}()
 		go func() {
 			defer wg.Done()
-			now, _ := timeparse.Parse("now")
-			start, _ := timeparse.Parse("1h")
-			logs.data, logs.err = c.ListLogsAggregated(ctx(), id, client.LogsQuery{Start: start, End: now})
+			logs.data, logs.err = c.ListLogsAggregated(ctx(), id, client.LogsQuery{Start: day.Unix(), End: day.Unix() + 24*60*60 - 1})
 		}()
 		wg.Wait()
 
@@ -80,7 +78,8 @@ Use --json to get a single combined JSON object instead of the dashboard.`,
 			addResult("domains", domains)
 			addResult("rules", rules)
 			addResult("emails", emails)
-			addResult("logs_1h", logs)
+			addResult("logs_last_day", logs)
+			combined["logs_date"], _ = json.Marshal(day.Format(time.DateOnly))
 			out, _ := json.MarshalIndent(combined, "", "  ")
 			if jqFlag != "" {
 				res := gjson.GetBytes(out, jqFlag)
@@ -95,12 +94,18 @@ Use --json to get a single combined JSON object instead of the dashboard.`,
 			return nil
 		}
 
-		renderDashboard(id, container, domains, rules, emails, logs)
+		renderDashboard(id, day, container, domains, rules, emails, logs)
 		return nil
 	},
 }
 
-func renderDashboard(id string, container, domains, rules, emails, logs fetchResult) {
+// lastCompleteDay is the start of the last complete UTC day, the newest one that
+// the aggregated logs count.
+func lastCompleteDay(now time.Time) time.Time {
+	return now.UTC().Truncate(24*time.Hour).AddDate(0, 0, -1)
+}
+
+func renderDashboard(id string, day time.Time, container, domains, rules, emails, logs fetchResult) {
 	fmt.Printf("\nContainer %s\n", id)
 	if container.err != nil {
 		fmt.Printf("  (error: %s)\n", container.err)
@@ -230,9 +235,9 @@ func renderDashboard(id string, container, domains, rules, emails, logs fetchRes
 		fmt.Println()
 	}
 
-	// Recent traffic (last hour)
+	// Traffic of the last complete day
 	fmt.Println()
-	fmt.Println("Recent traffic (last hour)")
+	fmt.Printf("Traffic on %s (last complete UTC day)\n", day.Format(time.DateOnly))
 	if logs.err != nil {
 		fmt.Printf("  (error: %s)\n", logs.err)
 	} else {
@@ -240,10 +245,12 @@ func renderDashboard(id string, container, domains, rules, emails, logs fetchRes
 		if !body.Exists() || body.IsArray() && body.Get("#").Int() == 0 {
 			fmt.Println("  (no aggregated data)")
 		} else {
-			// body is an array of {date, count, ...}; sum counts.
+			// body is an array of {platform, eventTypes: [{totalCount, ...}]}.
 			var total int64
 			body.ForEach(func(_, v gjson.Result) bool {
-				total += v.Get("count").Int()
+				for _, n := range v.Get("eventTypes.#.totalCount").Array() {
+					total += n.Int()
+				}
 				return true
 			})
 			fmt.Printf("  %-13s%s events\n", "Total:", humanInt(total))
