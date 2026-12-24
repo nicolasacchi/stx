@@ -3,6 +3,8 @@ package output
 import (
 	"strings"
 	"testing"
+
+	"github.com/tidwall/gjson"
 )
 
 func TestApplyFilter_SimpleField(t *testing.T) {
@@ -86,16 +88,35 @@ func TestIsTTY_NotForPipe(t *testing.T) {
 	_ = IsTTY()
 }
 
-func TestAgentLimit(t *testing.T) {
-	t.Cleanup(func() { AgentLimit = 0 })
-	AgentLimit = 500
-
-	t.Setenv("CLAUDECODE", "1")
-	if got := agentLimit(); got != 500 {
-		t.Errorf("agent session: got %d, want 500", got)
+func TestCapRows(t *testing.T) {
+	t.Cleanup(func() { Limit = 0 })
+	rows := strings.Repeat("{\"a\":1},", 149) + "{\"a\":1}"
+	shapes := map[string]struct{ data, path string }{
+		"top level":  {"[" + rows + "]", "@this"},
+		"body":       {`{"error":{"code":0},"body":[` + rows + `]}`, "body"},
+		"body.items": {`{"body":{"total":150,"items":[` + rows + `],"partial":true},"error":{}}`, "body.items"},
 	}
-	t.Setenv("CLAUDECODE", "")
-	if got := agentLimit(); got != 0 {
-		t.Errorf("human session must keep --limit server-side only: got %d", got)
+	for name, s := range shapes {
+		for _, tt := range []struct {
+			agent string
+			limit int
+			want  int
+		}{{"", 0, 150}, {"", 3, 3}, {"1", 0, 100}, {"1", 3, 3}, {"1", 500, 150}} {
+			t.Setenv("CLAUDECODE", tt.agent)
+			Limit = tt.limit
+			got := capRows([]byte(s.data))
+			if n := gjson.GetBytes(got, s.path+".#").Int(); !gjson.ValidBytes(got) || n != int64(tt.want) {
+				t.Errorf("%s, CLAUDECODE=%q --limit %d: %d rows, want %d", name, tt.agent, tt.limit, n, tt.want)
+			}
+			if s.path == "body.items" && (gjson.GetBytes(got, "body.total").Int() != 150 || !gjson.GetBytes(got, "body.partial").Bool() || !gjson.GetBytes(got, "error").Exists()) {
+				t.Errorf("the other fields must stay: %s", got[len(got)-60:])
+			}
+		}
+	}
+	Limit = 1
+	for _, s := range []string{`{"body":{"name":"x"}}`, `{"body":null}`, `null`, ``} {
+		if got := capRows([]byte(s)); string(got) != s {
+			t.Errorf("%q changed to %q", s, got)
+		}
 	}
 }

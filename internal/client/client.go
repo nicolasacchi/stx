@@ -133,6 +133,16 @@ func canRetry(method string, readOnly bool) bool {
 	return readOnly
 }
 
+// canRetryNetwork applies clicore's canonical policy: never retry a permanent
+// error or a non-idempotent verb (POST/PATCH) on a network failure, since the
+// write may already have committed. A read-only POST is retried as a GET.
+func canRetryNetwork(method string, readOnly bool, err error) bool {
+	if readOnly {
+		method = http.MethodGet
+	}
+	return httpclient.ShouldRetryNetwork(method, err)
+}
+
 func (c *Client) do(ctx context.Context, method, path string, query url.Values, body any, readOnly bool) ([]byte, error) {
 	full := c.baseURL + path
 	if len(query) > 0 {
@@ -186,20 +196,13 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 		resp, err := c.http.Do(req)
 		if err != nil {
 			lastErr = err
-			// clicore's canonical policy: never retry a permanent error or a
-			// non-idempotent verb (POST/PATCH) on a network failure — the write
-			// may already have committed. A read-only POST is retried as a GET.
-			netMethod := method
-			if readOnly {
-				netMethod = http.MethodGet
-			}
-			if !httpclient.ShouldRetryNetwork(netMethod, err) {
+			if !canRetryNetwork(method, readOnly, err) {
 				return nil, err
 			}
 			continue
 		}
 
-		respBody, _ := io.ReadAll(resp.Body)
+		respBody, readErr := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
 
 		if c.verbose {
@@ -207,6 +210,15 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 		}
 
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			// A body cut off in transit is a network failure, not an answer.
+			// (For an error status the status says more than the lost text.)
+			if readErr != nil {
+				lastErr = fmt.Errorf("%s %s: response cut off after %d bytes (HTTP %d): %w", method, path, len(respBody), resp.StatusCode, readErr)
+				if !canRetryNetwork(method, readOnly, readErr) {
+					return nil, lastErr
+				}
+				continue
+			}
 			return respBody, nil
 		}
 
