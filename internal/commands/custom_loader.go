@@ -2,7 +2,6 @@ package commands
 
 import (
 	"encoding/json"
-	"fmt"
 
 	"github.com/spf13/cobra"
 
@@ -33,14 +32,16 @@ var customLoaderGenerateCmd = &cobra.Command{
 Body fields:
   --web-gtm-id            client-side GTM container ID (e.g. GTM-XXXX) — REQUIRED in practice
   --domain                first-party domain serving the loader     — REQUIRED in practice
-  --source                CMS hint: wordpress|magento|shopify|bigCommerce|prestaShop|wix|salla|odoo|drupal|other  — REQUIRED in practice
+  --source                CMS hint, REQUIRED in practice:
+                          wordpress|magento|shopify|bigCommerce|prestaShop|wix|salla|odoo|drupal|
+                          shopware|squarespace|nuvemshop|other
   --data-layer-object     dataLayer var name (default: "dataLayer")
   --user-identifier-type  cookie|cssSelector|localStorage|jsVariable|stapeUserId
   --user-identifier-value the cookie/selector/etc.
   --same-origin-path      proxy path for same-origin first-party fetches
 
-The spec marks all fields optional, but the API rejects with 400 unless
-webGtmId / domain / source are present. Keep that in mind.
+The spec asks for all seven fields, and all but dataLayerObjectName may be null:
+stx sends null for the flags you leave out.
 
 Or pass the entire body via --from-file <path> (JSON).`,
 	Args: cobra.MaximumNArgs(1),
@@ -61,14 +62,21 @@ Or pass the entire body via --from-file <path> (JSON).`,
 			}
 			body = json.RawMessage(b)
 		} else {
-			form := map[string]any{}
-			setNonEmpty(form, "webGtmId", clWebGtmID)
-			setNonEmpty(form, "domain", clDomain)
-			setNonEmpty(form, "source", clSource)
-			setNonEmpty(form, "dataLayerObjectName", clDataLayerObjectName)
-			setNonEmpty(form, "userIdentifierType", clUserIdentifierType)
-			setNonEmpty(form, "userIdentifierValue", clUserIdentifierValue)
-			setNonEmpty(form, "sameOriginPath", clSameOriginPath)
+			// The spec requires every key; all but dataLayerObjectName may be null.
+			form := map[string]any{"dataLayerObjectName": clDataLayerObjectName}
+			for field, value := range map[string]string{
+				"webGtmId":            clWebGtmID,
+				"domain":              clDomain,
+				"source":              clSource,
+				"userIdentifierType":  clUserIdentifierType,
+				"userIdentifierValue": clUserIdentifierValue,
+				"sameOriginPath":      clSameOriginPath,
+			} {
+				form[field] = nil
+				if value != "" {
+					form[field] = value
+				}
+			}
 			body = form
 		}
 		data, err := c.GenerateCustomLoader(ctx(), id, body)
@@ -79,23 +87,16 @@ Or pass the entire body via --from-file <path> (JSON).`,
 	},
 }
 
-func setNonEmpty(m map[string]any, k, v string) {
-	if v != "" {
-		m[k] = v
-	}
-}
-
 func init() {
 	g := customLoaderGenerateCmd.Flags()
 	g.StringVar(&clWebGtmID, "web-gtm-id", "", "Client-side GTM container ID")
 	g.StringVar(&clDomain, "domain", "", "First-party domain")
-	g.StringVar(&clSource, "source", "", "CMS hint (wordpress|magento|shopify|bigCommerce|prestaShop|wix|salla|odoo|drupal|other)")
-	g.StringVar(&clDataLayerObjectName, "data-layer-object", "", "dataLayer object name (default: dataLayer)")
+	g.StringVar(&clSource, "source", "", "CMS hint (wordpress|magento|shopify|bigCommerce|prestaShop|wix|salla|odoo|drupal|shopware|squarespace|nuvemshop|other)")
+	g.StringVar(&clDataLayerObjectName, "data-layer-object", "dataLayer", "dataLayer object name")
 	g.StringVar(&clUserIdentifierType, "user-identifier-type", "", "cookie|cssSelector|localStorage|jsVariable|stapeUserId")
 	g.StringVar(&clUserIdentifierValue, "user-identifier-value", "", "Identifier value (cookie name, CSS selector, etc.)")
 	g.StringVar(&clSameOriginPath, "same-origin-path", "", "Same-origin proxy path")
 	g.StringVar(&clFromFile, "from-file", "", "JSON body file (overrides individual flags)")
 
 	customLoaderCmd.AddCommand(customLoaderGenerateCmd)
-	_ = fmt.Sprintf // keep imports tidy
 }

@@ -18,8 +18,8 @@ func (c *Client) GetPowerUp(ctx context.Context, container, powerUpType string) 
 // SwitchPowerUp — PATCH /api/v2/containers/{id}/power-ups/{type}.
 //
 // Generic. The body shape varies per power-up type:
-//   - Tier A (8 types): {"isActive": bool} only
-//   - Tier B (12 types): {"isActive": bool, "options": <type-specific>}
+//   - Tier A (7 types): {"isActive": bool} only (custom-loader also takes useAdblockBypass)
+//   - Tier B (13 types): {"isActive": bool, "options": <type-specific>}
 //
 // service-account is the special case: options is a string blob, not an object.
 //

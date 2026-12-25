@@ -22,7 +22,8 @@ func (c *Client) GetContainer(ctx context.Context, id string) ([]byte, error) {
 // CreateContainer — POST /api/v2/containers.
 //
 // body must satisfy ContainerCreateForm: required fields are
-// name, code (≥64 chars), codeSettings, anonymizeOptions, zone.
+// name, code (≥64 chars), codeSettings, zone, and anonymizeOptions in the EU
+// region (the global form does not have it).
 // Pass either a typed struct or a raw map[string]any / []byte
 // loaded from a JSON file.
 func (c *Client) CreateContainer(ctx context.Context, body any) ([]byte, error) {
@@ -32,7 +33,7 @@ func (c *Client) CreateContainer(ctx context.Context, body any) ([]byte, error) 
 // UpdateContainer — PUT /api/v2/containers/{identifier}.
 //
 // body must satisfy ContainerUpdateForm: required fields are
-// name, code, codeSettings, anonymizeOptions (NO zone). PUT semantics
+// name, code, codeSettings, and anonymizeOptions in the EU region (NO zone). PUT semantics
 // are full-document replace; partial PATCH is not supported by Stape.
 func (c *Client) UpdateContainer(ctx context.Context, id string, body any) ([]byte, error) {
 	return c.Put(ctx, "/api/v2/containers/"+url.PathEscape(id), body)

@@ -2,7 +2,7 @@
 
 Read-and-write CLI for the [Stape API](https://api.app.eu.stape.io/api/doc). Go, single binary, JSON output, gjson `--jq` filters, multi-region (EU / global), multi-project (`~/.config/stx/config.toml`), multi-workspace (`X-WORKSPACE` header).
 
-**Status (v1.2)**: complete. `--dry-run` previews every state-changing command (including local config writes) without sending or saving anything; unconfirmed writes exit 6 (`write_locked`); writes are never retried on 5xx. Full Stape API v2.0.0 coverage (83 endpoints + synthetic helpers) + parallel-fetch `overview` dashboard + tagged binary releases via goreleaser.
+**Status (v1.2)**: complete. `--dry-run` previews every state-changing command (including local config writes) without sending or saving anything; unconfirmed writes exit 6 (`write_locked`); writes are never retried on 5xx. Covers the v2 endpoints of the Stape API, plus synthetic helpers (the v3 ones in the bundled spec have no command) + parallel-fetch `overview` dashboard + tagged binary releases via goreleaser.
 
 ## Install
 
@@ -88,7 +88,7 @@ region    = "eu"
 | `--project` | `default_project` | Named project block |
 | `--json` | (auto) | Force JSON output (default on pipe) |
 | `--jq <expr>` | none | gjson filter (NOT real jq) |
-| `--limit <n>` | none | Cap the rows printed (100 by default when `CLAUDECODE` is set) |
+| `--limit <n>` | none | Cap the rows printed (unset: 100 when `CLAUDECODE` is set; `0`: no cap) |
 | `--timeout <dur>` | `30s` | HTTP timeout (e.g. `60s`, `2m`) |
 | `--yes` / `--confirm` | off | Confirm state-changing commands (without it they refuse with exit 6) |
 | `--dry-run` | off | Print the intended mutation (method, path, body) as JSON and exit 0; no state-changing request is sent. Reads still run. Works without `--yes` |
@@ -114,8 +114,8 @@ stx containers list --jq '#.{id:identifier,name:name}'   # project per element
 ### `containers`
 - `stx containers list` — list all containers in the workspace
 - `stx containers get <id>` — single container
-- `stx containers create --from-file <path> --yes` — create from a JSON body (ContainerCreateForm: name, code≥64chars, codeSettings, anonymizeOptions, zone)
-- `stx containers update <id> {--from-file <path> | --name <new>} --yes` — full-document PUT (or GET-then-PUT mutate-name)
+- `stx containers create --from-file <path> --yes` — create from a JSON body (ContainerCreateForm: name, code≥64chars, codeSettings, zone; the EU API also requires anonymizeOptions)
+- `stx containers update <id> {--from-file <path> | --name <new>} --yes` — full-document PUT (or GET-then-PUT mutate-name). `--name` refuses, before the PUT, when the container has a Google service account (Stape does not return its credentials and the PUT would drop them) or when a field of the form (`codeSettings` and, in the EU region, `anonymizeOptions` included) is missing from the answer
 - `stx containers delete <id> --yes [--reason-setup ga,other --reason-cancel use,price]` — tries empty body first; populate reasons if Stape rejects with 400
 - `stx containers transfer <id> --email <new-owner> --yes` — transfer ownership
 
@@ -131,7 +131,7 @@ stx containers list --jq '#.{id:identifier,name:name}'   # project per element
 ### `custom-loader`
 Singular path (`/api/v2/container/...` — note no `s`).
 - `stx custom-loader generate <container> --web-gtm-id GTM-XXXX --domain <host> --source other [--data-layer-object dataLayer] [--user-identifier-type cookie] [--user-identifier-value name] [--same-origin-path /path]`
-- `--from-file <path>` accepts a full JSON body. The spec marks all fields optional but the API rejects without `webGtmId/domain/source`.
+- `--from-file <path>` accepts a full JSON body. The spec asks for all seven fields; stx sends `null` for the flags left out (`dataLayerObjectName`, which cannot be null, defaults to `dataLayer`).
 
 ### `analytics`
 - `stx analytics info <container>`
@@ -155,11 +155,11 @@ Subscription usage breakdowns. Requires the analytics module enabled on the cont
 
 ### `power-ups`
 Read + 20 typed PATCH subcommands. Two tiers:
-- **Tier A (8 — toggle only)**: `ad-blocker`, `bot-index`, `custom-loader`, `geo-headers`, `request-delay`, `user-agent-headers`, `user-id`, `xml-to-json`. Body: `{"isActive": bool}`.
-- **Tier B (12 — toggle + JSON config)**: `anonymizer`, `block-request-by-ip`, `bot-detection`, `click-id-restorer`, `cookie-keeper`, `dedicated-ip`, `enricher`, `preview-header-config` (alias: `header-config`), `product-feed`, `proxy-files`, `schedule`, `service-account`. Body: `{"isActive": bool, "options": <type-specific>}`. Some types have `options` required when enabling — CLI errors before sending.
+- **Tier A (7 — toggle only)**: `ad-blocker`, `bot-index`, `custom-loader`, `geo-headers`, `request-delay`, `user-agent-headers`, `xml-to-json`. Body: `{"isActive": bool}`. `custom-loader` also takes `--use-adblock-bypass[=false]`; unset, the bypass stays as it is.
+- **Tier B (13 — toggle + JSON config)**: `anonymizer`, `block-request-by-ip`, `bot-detection`, `click-id-restorer`, `cookie-keeper`, `dedicated-ip`, `enricher`, `preview-header-config` (alias: `header-config`), `product-feed`, `proxy-files`, `schedule`, `service-account`, `user-id`. Body: `{"isActive": bool, "options": <type-specific>}`. `--help` of each type shows the contents of the file.
 
 ```bash
-stx power-ups get <container> <type>                                       # read state (404 if no individual config record)
+stx power-ups get <container> <type>                                       # read state, and the options of the types that have them
 stx power-ups ad-blocker <container> --on --yes                            # Tier A
 stx power-ups anonymizer <container> --on --options-file ./anon.json --yes # Tier B w/ required options
 stx power-ups click-id-restorer <container> --on --yes                     # Tier B w/ optional options (file omitted)
@@ -167,7 +167,9 @@ stx power-ups service-account <container> --on --options-file ./creds.json --yes
 ```
 
 Notes:
-- `power-ups get <type>` returns 404 for types that have no individual configuration record, even when `containers get .powerUps.<name>` is `true`. Use the container summary for boolean state.
+- `power-ups get <type>`: Stape serves the options of some types only (such as `click-id-restorer` and `preview-header-config`) and answers 404 for the others, active or not. stx then reads the container and prints `{"body":{"type":…,"isActive":…}}` with a note on stderr. An unknown type exits 3.
+- Stape requires `options` for `anonymizer`, `bot-detection`, `cookie-keeper`, `dedicated-ip`, `proxy-files`, `schedule` and `user-id`, also to switch them off. `--on` needs `--options-file` (not for `user-id`, which keeps its current `crossDomainId`). `--off` without a file reads the current options and sends them back; if Stape does not return them, stx changes nothing and exits 3: pass the file.
+- `cookie-keeper`: Stape marks this endpoint as deprecated.
 - `service-account` is the one Tier B special: `--options-file` contents are sent as a raw string (Google service-account credentials JSON blob), not parsed as JSON.
 
 ### `monitoring logs`
@@ -266,7 +268,7 @@ transit counts as a network error.
 
 `--limit N` caps the rows printed: a top-level array, or the array under `body.items` or `body`; the rest of
 the envelope stays. When `CLAUDECODE` is set and `--limit` is not, the cap is 100 rows. A note on stderr says
-when rows were left out, and `--limit` with a larger number gets them. Without `CLAUDECODE` and without
+when rows were left out; `--limit` with a larger number gets them, `--limit 0` gets every row. Without `CLAUDECODE` and without
 `--limit` every row is printed. `containers list` also sends `--limit` to the API.
 
 `make refresh-spec ARGS=--dry-run` fetches and validates the OpenAPI spec but writes nothing.

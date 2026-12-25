@@ -12,6 +12,10 @@
 //	go run ./internal/openapi/refresh.go            # fetch and write the spec
 //	go run ./internal/openapi/refresh.go --dry-run  # fetch and validate, write nothing
 //
+// The global region (https://api.app.stape.io/api/doc) serves the same document
+// except for ContainerCreateForm and ContainerUpdateForm, which lack
+// anonymizeOptions there.
+//
 // Manual fallback if the scrape ever breaks:
 //  1. Open https://api.app.eu.stape.io/api/doc in a browser
 //  2. View source, find <script id="swagger-data">{...}</script>
