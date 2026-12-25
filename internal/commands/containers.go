@@ -3,8 +3,12 @@ package commands
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"net/http"
+	"slices"
 	"strings"
 
+	"github.com/nicolasacchi/clicore/cierrors"
 	"github.com/spf13/cobra"
 
 	"github.com/nicolasacchi/stx/internal/client"
@@ -66,7 +70,10 @@ var containersCreateCmd = &cobra.Command{
 	Long: `Create a Stape container.
 
 Body must satisfy ContainerCreateForm: required fields are
-name, code (≥64 chars), codeSettings, anonymizeOptions, zone.
+name, code (≥64 chars), codeSettings and zone. Stape's EU API also requires
+anonymizeOptions; the form of the global one does not have it.
+codeSettings.platform is one of wordpress, magento, shopify, bigCommerce,
+prestaShop, wix, salla, odoo, drupal, shopware, squarespace, nuvemshop, other.
 Pass the full payload via --from-file <path> (JSON).`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -106,7 +113,12 @@ Two mutually-exclusive modes:
   --from-file <path>   PUT the JSON file contents directly.
   --name <new>          GET the container, replace name, PUT it back.
 
-Stape PUT is full-document replace — partial PATCH is not supported.`,
+Stape PUT is full-document replace — partial PATCH is not supported.
+
+--name refuses when the update could lose something: the container has a Google
+service account, whose credentials Stape does not return, or its answer lacks a
+field of the form, codeSettings and (in the EU region) anonymizeOptions included.
+Use --from-file then, with the complete form.`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		id := args[0]
@@ -116,7 +128,7 @@ Stape PUT is full-document replace — partial PATCH is not supported.`,
 		if err := confirmDestructive("PUT", "/api/v2/containers/"+id); err != nil {
 			return err
 		}
-		c, _, err := getClient()
+		c, creds, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -133,7 +145,7 @@ Stape PUT is full-document replace — partial PATCH is not supported.`,
 			if err != nil {
 				return fmt.Errorf("fetch current: %w", err)
 			}
-			b, err := projectUpdateForm(current, containersUpdateName)
+			b, err := projectUpdateForm(current, containersUpdateName, creds.Region)
 			if err != nil {
 				return err
 			}
@@ -149,7 +161,9 @@ Stape PUT is full-document replace — partial PATCH is not supported.`,
 
 // projectUpdateForm extracts ContainerUpdateForm fields from a GetContainer
 // response (which is wrapped in {"body": {...}}) and applies a name mutation.
-func projectUpdateForm(getResp []byte, newName string) ([]byte, error) {
+// PUT replaces the whole container: a field that the answer lacks would go back
+// to its default, so that is an error.
+func projectUpdateForm(getResp []byte, newName, region string) ([]byte, error) {
 	var wrapper struct {
 		Body map[string]any `json:"body"`
 	}
@@ -159,21 +173,61 @@ func projectUpdateForm(getResp []byte, newName string) ([]byte, error) {
 	if wrapper.Body == nil {
 		return nil, fmt.Errorf("GET response missing body")
 	}
+	refuse := func(why string) error {
+		return &cierrors.APIError{
+			Status: http.StatusUnprocessableEntity, // exit 3
+			Kind:   "validation",
+			Detail: "nothing was changed: " + why,
+			Hint:   "use --from-file with the complete form",
+		}
+	}
+	if on, ok := wrapper.Body["serviceAccountEnabled"].(bool); !ok || on {
+		return nil, refuse("the update replaces the whole container and would drop its serviceAccountCredentials, which Stape does not return")
+	}
 	form := map[string]any{}
 	for _, k := range []string{
-		"name", "code", "codeSettings", "anonymizeOptions",
+		"name", "code", "codeSettings",
 		"geoHeaders", "xmlToJsonEnabled", "delayEnabled",
 		"stapeUserIdHeaderEnabled", "botIndexEnabled", "userAgentHeaders",
-		"serviceAccountCredentials",
 	} {
-		if v, ok := wrapper.Body[k]; ok && v != nil {
+		v, ok := wrapper.Body[k]
+		if !ok {
+			return nil, refuse(fmt.Sprintf("Stape did not return %q, and the update would reset it", k))
+		}
+		if v != nil {
 			form[k] = v
+		}
+	}
+	settings, ok := form["codeSettings"].(map[string]any)
+	if !ok {
+		return nil, refuse("Stape did not return the codeSettings, which the update needs")
+	}
+	for _, k := range codeSettingsFields {
+		if _, ok := settings[k]; !ok {
+			return nil, refuse(fmt.Sprintf("Stape did not return %q, and the update would reset it", "codeSettings."+k))
+		}
+	}
+	maps.DeleteFunc(settings, func(k string, _ any) bool { return !slices.Contains(codeSettingsFields, k) })
+	// Only the EU form has anonymizeOptions. It is null while the anonymizer has none.
+	if region != "global" {
+		v, ok := wrapper.Body["anonymizeOptions"]
+		if !ok || (v == nil && wrapper.Body["anonymizerEnabled"] == true) {
+			return nil, refuse("Stape did not return the \"anonymizeOptions\", and the update would reset them")
+		}
+		if v != nil {
+			form["anonymizeOptions"] = v
 		}
 	}
 	if newName != "" {
 		form["name"] = newName
 	}
 	return json.Marshal(form)
+}
+
+// codeSettingsFields are the fields of codeSettings in the update form.
+var codeSettingsFields = []string{
+	"domain", "webGtmId", "platform", "userIdentifierType", "userIdentifierValue",
+	"htmlAttribute", "useCookieKeeper", "customProxyPath",
 }
 
 // --- Delete ---

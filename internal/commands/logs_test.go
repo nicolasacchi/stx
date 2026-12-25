@@ -109,6 +109,10 @@ func TestLogsDetailed(t *testing.T) {
 		{"", cmd("--limit", "3"), true, 3, true},
 		{"1", cmd("--limit", "3"), true, 3, true},
 		{"1", cmd(), false, 100, true},
+		{"1", cmd("--limit", "0"), false, 1000, false},
+		{"", cmd("--limit", "0"), false, 1000, false},
+		{"1", cmd("--limit", "5000"), false, 1000, false},
+		{"1", cmd(), false, 100, true}, // an earlier --limit 0 does not stay
 	} {
 		t.Setenv("CLAUDECODE", tt.agent)
 		partial = tt.partial

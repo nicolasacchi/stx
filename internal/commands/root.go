@@ -38,8 +38,9 @@ var rootCmd = &cobra.Command{
 	Long:          "Read-and-write CLI for the Stape API. JSON output, gjson --jq filters, multi-region, multi-project, multi-workspace.",
 	SilenceUsage:  true,
 	SilenceErrors: true,
-	PersistentPreRun: func(*cobra.Command, []string) {
+	PersistentPreRun: func(cmd *cobra.Command, _ []string) {
 		output.Limit = limitFlag
+		output.NoLimit = limitFlag == 0 && cmd.Flags().Changed("limit")
 	},
 }
 
@@ -61,7 +62,7 @@ func init() {
 	rootCmd.PersistentFlags().BoolVar(&jsonFlag, "json", false, "Force JSON output even on TTY")
 	rootCmd.PersistentFlags().StringVar(&jqFlag, "jq", "", "gjson filter expression (NOT real jq)")
 	rootCmd.PersistentFlags().BoolVarP(&verboseFlag, "verbose", "v", false, "Log HTTP requests to stderr")
-	rootCmd.PersistentFlags().IntVar(&limitFlag, "limit", 0, "Cap the rows printed (0 = no cap; 100 when CLAUDECODE is set)")
+	rootCmd.PersistentFlags().IntVar(&limitFlag, "limit", 0, "Cap the rows printed (unset: 100 when CLAUDECODE is set, else no cap; 0: no cap)")
 	rootCmd.PersistentFlags().StringVar(&timeoutFlag, "timeout", "30s", "HTTP timeout (e.g. 60s, 2m)")
 	rootCmd.PersistentFlags().BoolVar(&yesFlag, "yes", false, "Confirm destructive commands (alias: --confirm)")
 	rootCmd.PersistentFlags().BoolVar(&yesFlag, "confirm", false, "Alias for --yes")

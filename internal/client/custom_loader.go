@@ -10,7 +10,8 @@ import (
 // IMPORTANT: this is the ONE endpoint where Stape uses singular `container`
 // in the path (everything else is plural `containers`).
 //
-// Body satisfies ContainerCustomLoaderDTO. All fields optional in the spec:
+// Body satisfies ContainerCustomLoaderDTO. The spec requires every field; all but
+// dataLayerObjectName may be null:
 //
 //	webGtmId, domain, source (enum), dataLayerObjectName,
 //	userIdentifierType (enum), userIdentifierValue, sameOriginPath

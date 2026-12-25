@@ -24,10 +24,16 @@ import (
 // everybody else gets every row.
 var Limit int
 
+// NoLimit is set by an explicit --limit 0: every row, also in agent sessions.
+var NoLimit bool
+
 // capRows applies the row cap to the rows of an answer: a top-level array, or
 // the array under body.items or body in Stape's {body, error} envelope, whose
 // other fields stay as they are. A cut is noted on stderr.
 func capRows(data []byte) []byte {
+	if NoLimit {
+		return data
+	}
 	for _, path := range []string{"body.items", "body"} {
 		rows := gjson.GetBytes(data, path)
 		if !rows.IsArray() || rows.Index == 0 {
