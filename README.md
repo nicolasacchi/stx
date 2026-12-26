@@ -91,7 +91,7 @@ region    = "eu"
 | `--limit <n>` | none | Cap the rows printed (unset: 100 when `CLAUDECODE` is set; `0`: no cap) |
 | `--timeout <dur>` | `30s` | HTTP timeout (e.g. `60s`, `2m`) |
 | `--yes` / `--confirm` | off | Confirm state-changing commands (without it they refuse with exit 6) |
-| `--dry-run` | off | Print the intended mutation (method, path, body) as JSON and exit 0; no state-changing request is sent. Reads still run. Works without `--yes` |
+| `--dry-run` | off | Print the intended mutation (method, path, body) as JSON and exit 0; no state-changing request is sent. Passwords and service-account credentials in the body are masked. Reads still run. Works without `--yes` |
 | `--verbose / -v` | off | Log HTTP requests to stderr |
 
 ## Output
@@ -258,6 +258,9 @@ The response wraps in `{body: [...]}` (array directly under `body`, NOT `body.it
 Fleet-canonical table (`clicore/cierrors.ExitCodeFor`). Errors are also printed as a JSON envelope on stdout
 (`{"error": ..., "kind": ..., "hint": ..., "status": ...}`) and as a plain `error:` line on stderr.
 A `--dry-run` preview exits 0.
+
+A blank argument or text flag, such as `power-ups ad-blocker "$ID"` with the variable unset, exits 3 before any
+request: it is never read as "not given". Only `--jq` and `--api-key` may be blank.
 
 Retries: 429 is retried for any method (Retry-After honoured, capped at 60s); network errors and 5xx
 are retried only for idempotent methods (GET/PUT/DELETE) and the read-only POSTs

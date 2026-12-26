@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/nicolasacchi/clicore/cierrors"
 	"github.com/nicolasacchi/clicore/cobrahelp"
+	cliredact "github.com/nicolasacchi/clicore/redact"
 	"github.com/nicolasacchi/stx/internal/client"
 	"github.com/nicolasacchi/stx/internal/config"
 	"github.com/nicolasacchi/stx/internal/output"
@@ -38,9 +40,10 @@ var rootCmd = &cobra.Command{
 	Long:          "Read-and-write CLI for the Stape API. JSON output, gjson --jq filters, multi-region, multi-project, multi-workspace.",
 	SilenceUsage:  true,
 	SilenceErrors: true,
-	PersistentPreRun: func(cmd *cobra.Command, _ []string) {
+	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 		output.Limit = limitFlag
 		output.NoLimit = limitFlag == 0 && cmd.Flags().Changed("limit")
+		return refuseBlank(cmd, args)
 	},
 }
 
@@ -104,7 +107,7 @@ func ReportError(err error, stdout, stderr io.Writer) int {
 	if errors.As(err, &dry) {
 		preview := map[string]any{"dry_run": true, "method": dry.Method, "path": dry.Path}
 		if len(dry.Body) > 0 {
-			preview["body"] = dry.Body
+			preview["body"] = maskSecrets(dry.Path, dry.Body)
 		}
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
@@ -136,6 +139,31 @@ func ReportError(err error, stdout, stderr io.Writer) int {
 	_ = enc.Encode(env)
 	_, _ = fmt.Fprintln(stderr, "error:", err)
 	return code
+}
+
+// maskSecrets masks the secrets in the body of a --dry-run preview: passwords and
+// service-account credentials. The other fields stay as they are.
+func maskSecrets(path string, body json.RawMessage) json.RawMessage {
+	var fields map[string]any
+	if json.Unmarshal(body, &fields) != nil {
+		return body
+	}
+	secrets := []string{"password", "serviceAccountCredentials"}
+	if strings.HasSuffix(path, "/power-ups/service-account") {
+		secrets = append(secrets, "options")
+	}
+	found := false
+	for _, k := range secrets {
+		if fields[k] != nil {
+			fields[k] = cliredact.Marker
+			found = true
+		}
+	}
+	if !found {
+		return body
+	}
+	masked, _ := json.Marshal(fields)
+	return masked
 }
 
 // readBodyFile reads a JSON file from disk and returns the raw bytes.
